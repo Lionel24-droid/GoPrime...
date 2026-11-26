@@ -4,6 +4,7 @@ import com.example.data.model.CartItem
 import com.example.data.model.DEFAULT_ADMIN_WHATSAPP_PHONE
 import com.example.data.model.DeliveryStatusCategory
 import com.example.data.model.FulfillmentMode
+import com.example.data.model.GoPrimeCatalogSeed
 import com.example.data.model.Order
 import com.example.data.model.OrderReview
 import com.example.data.model.OrderStatus
@@ -12,11 +13,14 @@ import com.example.data.model.PaymentStatus
 import com.example.data.model.Product
 import com.example.data.model.UserRole
 import com.example.data.model.WhatsappIntegrationSettings
+import com.example.data.model.cdfToUsdCents
+import com.example.data.model.usdCentsToCdf
 import com.example.data.preferences.AppThemeMode
 import com.example.ui.components.formatCdf
 import com.example.ui.state.ActiveSpace
 import com.example.ui.state.CatalogSortOption
 import com.example.ui.state.GoPrimeViewModel
+import com.example.ui.state.PriceRangeFilter
 import com.example.util.WhatsAppIntentService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -351,5 +355,189 @@ class GoPrimeModelsTest {
         assertTrue(checkoutMsg.contains(FulfillmentMode.PICKUP.labelFr))
         assertTrue(checkoutMsg.contains("2× Huile 1L"))
         assertTrue(checkoutMsg.contains("Espèces"))
+    }
+
+    @Test
+    fun `usd and cdf conversions and product discount calculations are accurate`() {
+        assertEquals(28500L, usdCentsToCdf(1000L))
+        assertEquals(1000L, cdfToUsdCents(28500L))
+        assertEquals(0L, usdCentsToCdf(0L))
+        assertEquals(0L, cdfToUsdCents(-50L))
+
+        val promoProd = Product(
+            id = "p_promo",
+            name = "Écouteurs ANC",
+            description = "Description longue",
+            priceUsdCents = 8000L,
+            compareAtPriceUsdCents = 10000L,
+            priceCdf = usdCentsToCdf(8000L),
+            onSale = true
+        )
+        assertEquals(8000L, promoProd.effectivePriceUsdCents)
+        assertEquals(20, promoProd.discountPercent)
+        assertEquals("Description longue", promoProd.effectiveShortDescription)
+
+        val fallbackUsdProd = Product(
+            id = "p_cdf_only",
+            name = "Article CDF",
+            priceCdf = 28500L,
+            priceUsdCents = 0L
+        )
+        assertEquals(1000L, fallbackUsdProd.effectivePriceUsdCents)
+
+        val cartItem = CartItem(
+            productId = "p_promo",
+            productName = "Écouteurs ANC",
+            unitPriceCdf = promoProd.priceCdf,
+            unitPriceUsdCents = promoProd.priceUsdCents,
+            quantity = 3L
+        )
+        assertEquals(24000L, cartItem.lineTotalUsdCents)
+    }
+
+    @Test
+    fun `default seven categories catalog seed is complete and well structured`() {
+        val cats = GoPrimeCatalogSeed.defaultCategories
+        val prods = GoPrimeCatalogSeed.defaultProducts
+
+        assertEquals(7, cats.size)
+        assertEquals(
+            listOf(
+                "Alimentation & Vivres",
+                "Mode & Habillement",
+                "Beauté & Cosmétiques",
+                "High-Tech & Électronique",
+                "Maison & Bureau",
+                "Sport & Loisirs",
+                "Santé & Parapharmacie"
+            ),
+            cats.map { it.name }
+        )
+
+        cats.forEach { cat ->
+            val inCategory = prods.filter { it.categoryId == cat.id }
+            assertTrue("Category ${cat.name} must contain seeded products", inCategory.isNotEmpty())
+            inCategory.forEach { p ->
+                assertTrue(p.effectivePriceUsdCents > 0L)
+                assertTrue(p.priceCdf > 0L)
+                assertTrue(p.stock > 0L)
+                assertTrue(p.shortDescription.isNotBlank())
+            }
+        }
+    }
+
+    @Test
+    fun `marketplace filters handle availability badges price ranges and popularity or newest sorting`() {
+        val products = listOf(
+            Product(
+                id = "a1",
+                name = "Jus Pressé",
+                categoryId = "cat_alimentation",
+                priceUsdCents = 990L,
+                stock = 12L,
+                newArrival = true,
+                popularityScore = 70L
+            ),
+            Product(
+                id = "a2",
+                name = "Montre Acier",
+                categoryId = "cat_mode",
+                priceUsdCents = 9500L,
+                compareAtPriceUsdCents = 12000L,
+                stock = 0L,
+                popular = true,
+                onSale = true,
+                popularityScore = 98L
+            ),
+            Product(
+                id = "a3",
+                name = "Smartphone Pro",
+                categoryId = "cat_hightech",
+                priceUsdCents = 54900L,
+                stock = 5L,
+                newArrival = true,
+                popular = true,
+                onSale = true,
+                popularityScore = 95L
+            )
+        )
+
+        assertEquals(
+            listOf("a3", "a1"),
+            GoPrimeViewModel.filterAndSortProducts(
+                products = products,
+                selectedCategoryId = null,
+                featuredOnly = false,
+                searchQuery = "",
+                sortOption = CatalogSortOption.FEATURED,
+                inStockOnly = true
+            ).map { it.id }
+        )
+
+        assertEquals(
+            listOf("a2"),
+            GoPrimeViewModel.filterAndSortProducts(
+                products = products,
+                selectedCategoryId = null,
+                featuredOnly = false,
+                searchQuery = "",
+                sortOption = CatalogSortOption.POPULARITY,
+                priceRange = PriceRangeFilter.BETWEEN_25_100
+            ).map { it.id }
+        )
+
+        assertEquals(
+            listOf("a3", "a2"),
+            GoPrimeViewModel.filterAndSortProducts(
+                products = products,
+                selectedCategoryId = null,
+                featuredOnly = false,
+                searchQuery = "",
+                sortOption = CatalogSortOption.PRICE_DESC,
+                onSaleOnly = true
+            ).map { it.id }
+        )
+
+        assertEquals(
+            listOf("a1", "a3"),
+            GoPrimeViewModel.filterAndSortProducts(
+                products = products,
+                selectedCategoryId = null,
+                featuredOnly = false,
+                searchQuery = "",
+                sortOption = CatalogSortOption.NEWEST,
+                newArrivalsOnly = true
+            ).map { it.id }
+        )
+    }
+
+    @Test
+    fun `all seeded categories and products obey firestore rules validation bounds`() {
+        val idRegex = Regex("^[a-zA-Z0-9_\\-]+$")
+        val categoryIds = GoPrimeCatalogSeed.defaultCategories.map { it.id }.toSet()
+
+        GoPrimeCatalogSeed.defaultCategories.forEach { cat ->
+            assertTrue("Invalid category id ${cat.id}", idRegex.matches(cat.id) && cat.id.length in 1..128)
+            assertTrue("Invalid category name ${cat.name}", cat.name.length in 1..60)
+            assertTrue("Category description too long ${cat.id}", cat.description.length <= 200)
+            assertTrue("Category slug too long ${cat.id}", cat.slug.length <= 40)
+            assertTrue("Category tagline too long ${cat.id}", cat.tagline.length <= 140)
+            assertTrue("Category iconKey too long ${cat.id}", cat.iconKey.length <= 40)
+            assertTrue("Category sortOrder invalid ${cat.id}", cat.sortOrder in 0..10000)
+        }
+
+        GoPrimeCatalogSeed.defaultProducts.forEach { prod ->
+            assertTrue("Invalid product id ${prod.id}", idRegex.matches(prod.id) && prod.id.length in 1..128)
+            assertTrue("Invalid product name ${prod.id}", prod.name.length in 1..120)
+            assertTrue("Product shortDescription too long ${prod.id}", prod.shortDescription.length <= 220)
+            assertTrue("Product description too long ${prod.id}", prod.description.length <= 1000)
+            assertTrue("Product categoryId missing ${prod.id}", prod.categoryId in categoryIds)
+            assertTrue("Invalid product categoryName ${prod.id}", prod.categoryName.length in 1..60)
+            assertTrue("Invalid product priceCdf ${prod.id}", prod.priceCdf in 1..1_000_000_000)
+            assertTrue("Invalid product priceUsdCents ${prod.id}", prod.priceUsdCents in 0..100_000_000)
+            assertTrue("Invalid product compareAtPriceUsdCents ${prod.id}", prod.compareAtPriceUsdCents in 0..100_000_000)
+            assertTrue("Invalid product stock ${prod.id}", prod.stock in 0..1_000_000)
+            assertTrue("Invalid product popularityScore ${prod.id}", prod.popularityScore in 0..10_000_000)
+        }
     }
 }

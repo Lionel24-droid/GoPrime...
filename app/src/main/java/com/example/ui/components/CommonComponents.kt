@@ -78,6 +78,13 @@ fun formatCdf(amount: Long): String {
     return "${formatter.format(amount)} CDF"
 }
 
+fun formatUsd(usdCents: Long, includeCode: Boolean = true): String {
+    val safeCents = usdCents.coerceAtLeast(0L)
+    val dollars = safeCents / 100.0
+    val formatted = String.format(Locale.US, "$%,.2f", dollars)
+    return if (includeCode) "$formatted USD" else formatted
+}
+
 fun formatTimestamp(timestamp: Timestamp?): String {
     val date = (timestamp ?: Timestamp.now()).toDate()
     val sdf = SimpleDateFormat("dd MMM, HH:mm", Locale.FRENCH)
@@ -264,6 +271,43 @@ fun CdfPriceText(
         color = color,
         modifier = modifier
     )
+}
+
+@Composable
+fun UsdPriceText(
+    usdCents: Long,
+    modifier: Modifier = Modifier,
+    compareAtUsdCents: Long = 0L,
+    includeCode: Boolean = true,
+    color: Color = MaterialTheme.colorScheme.primary
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = formatUsd(usdCents, includeCode = includeCode),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Bold
+            ),
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (compareAtUsdCents > usdCents && compareAtUsdCents > 0L) {
+            Text(
+                text = formatUsd(compareAtUsdCents, includeCode = false),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
 }
 
 @Composable

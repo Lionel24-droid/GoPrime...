@@ -687,3 +687,169 @@ test("Customer reviews are allowed only for owner's COMPLETED orders and readabl
   await assertSucceeds(bob.collection("reviews").get());
 });
 
+test("Marketplace categories and products support USD pricing, badges, galleries, and category metadata", async () => {
+  const adm = adminDb();
+  const alice = clientDb(CLIENT_UID);
+  const now = pastDate();
+
+  await assertSucceeds(
+    adm.collection("categories").doc("cat_hightech").set({
+      name: "High-Tech & Électronique",
+      description: "Smartphones, ordinateurs, tablettes, écouteurs, téléviseurs et accessoires",
+      slug: "hightech",
+      tagline: "Smartphones, PC & Audio",
+      iconKey: "devices",
+      imageUrl: "",
+      sortOrder: 4,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    adm.collection("products").doc("prod_phone_pro").set({
+      name: "Smartphone Prime X 256Go",
+      shortDescription: "Écran AMOLED 120Hz, 256Go, triple capteur 50MP.",
+      description: "Smartphone haut de gamme avec charge rapide 65W et garantie officielle.",
+      categoryId: "cat_hightech",
+      categoryName: "High-Tech & Électronique",
+      priceCdf: 1852500,
+      priceUsdCents: 65000,
+      compareAtPriceUsdCents: 75000,
+      stock: 15,
+      imageUrl: "https://example.com/phone1.jpg",
+      galleryImageUrls: ["https://example.com/phone1.jpg", "https://example.com/phone2.jpg"],
+      featured: true,
+      newArrival: true,
+      popular: true,
+      onSale: true,
+      popularityScore: 98,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Negative USD price must fail
+  await assertFails(
+    adm.collection("products").doc("prod_invalid_usd").set({
+      name: "Invalid USD",
+      description: "Test",
+      categoryId: "cat_hightech",
+      categoryName: "High-Tech & Électronique",
+      priceCdf: 5000,
+      priceUsdCents: -100,
+      stock: 10,
+      featured: false,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Client can read products & store USD unitPriceUsdCents in own cart
+  await assertSucceeds(alice.collection("products").where("active", "==", true).get());
+  await assertSucceeds(
+    alice.collection("users").doc(CLIENT_UID).collection("cart").doc("prod_phone_pro").set({
+      productId: "prod_phone_pro",
+      productName: "Smartphone Prime X 256Go",
+      unitPriceCdf: 1852500,
+      unitPriceUsdCents: 65000,
+      quantity: 1,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Bootstrapped admin can seed categories and products both in same writeBatch and sequentially", async () => {
+  const adm = adminDb();
+  const alice = clientDb(CLIENT_UID);
+  const now = pastDate();
+
+  // Single-batch category + product create succeeds via existsAfter
+  const combinedBatch = adm.batch();
+  combinedBatch.set(adm.collection("categories").doc("cat_alimentation"), {
+    name: "Alimentation & Vivres",
+    description: "Plats cuisinés, courses de supermarché, fruits, légumes, produits frais, boissons et produits alimentaires.",
+    slug: "alimentation",
+    tagline: "Plats, supermarché, fruits & boissons",
+    iconKey: "restaurant",
+    sortOrder: 1,
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  combinedBatch.set(adm.collection("products").doc("prod_alim_riz_basmati"), {
+    name: "Riz Basmati Royal 5 kg",
+    shortDescription: "Riz long grain parfumé de qualité supérieure, idéal pour vos repas quotidiens.",
+    description: "Sac de 5 kg de riz Basmati extra-long, soigneusement sélectionné pour sa texture légère, son arôme délicat et sa cuisson homogène.",
+    categoryId: "cat_alimentation",
+    categoryName: "Alimentation & Vivres",
+    priceCdf: 41325,
+    priceUsdCents: 1450,
+    compareAtPriceUsdCents: 1700,
+    stock: 42,
+    featured: true,
+    newArrival: false,
+    popular: true,
+    onSale: true,
+    popularityScore: 96,
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await assertSucceeds(combinedBatch.commit());
+
+  // Sequential batches (mirroring seedDefaultSevenCatalogs) succeed too
+  const catBatch = adm.batch();
+  catBatch.set(adm.collection("categories").doc("cat_mode"), {
+    name: "Mode & Habillement",
+    description: "Vêtements pour hommes, femmes et enfants, chaussures, sacs, montres et accessoires.",
+    slug: "mode",
+    tagline: "Vêtements, chaussures, sacs & montres",
+    iconKey: "checkroom",
+    sortOrder: 2,
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await assertSucceeds(catBatch.commit());
+
+  const prodBatch = adm.batch();
+  prodBatch.set(adm.collection("products").doc("prod_mode_sac_cuir"), {
+    name: "Sac à Main Cuir Véritable Femme",
+    shortDescription: "Sac structuré avec bandoulière amovible, fermoir doré et compartiment tablette.",
+    description: "Confectionné en cuir pleine fleur grainé résistant aux rayures, doublure velours et triple compartiment zippé.",
+    categoryId: "cat_mode",
+    categoryName: "Mode & Habillement",
+    priceCdf: 210900,
+    priceUsdCents: 7400,
+    compareAtPriceUsdCents: 0,
+    stock: 18,
+    featured: true,
+    newArrival: true,
+    popular: false,
+    onSale: false,
+    popularityScore: 90,
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await assertSucceeds(prodBatch.commit());
+
+  // Non-admin client cannot batch-seed categories or products
+  const clientBatch = alice.batch();
+  clientBatch.set(alice.collection("categories").doc("cat_hack"), {
+    name: "Hack",
+    description: "Hack",
+    slug: "hack",
+    tagline: "Hack",
+    iconKey: "star",
+    sortOrder: 9,
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await assertFails(clientBatch.commit());
+});

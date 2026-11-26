@@ -10,6 +10,7 @@ import com.example.data.model.Category
 import com.example.data.model.DEFAULT_ADMIN_WHATSAPP_PHONE
 import com.example.data.model.DeliveryZone
 import com.example.data.model.FulfillmentMode
+import com.example.data.model.GoPrimeCatalogSeed
 import com.example.data.model.NotificationLog
 import com.example.data.model.Order
 import com.example.data.model.OrderReview
@@ -21,6 +22,7 @@ import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.model.WhatsappDispatchStatus
 import com.example.data.model.WhatsappIntegrationSettings
+import com.example.data.model.usdCentsToCdf
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -176,6 +178,21 @@ class GoPrimeRepository(
                         )
                     ).await()
                 }
+                seedDefaultSevenCatalogs(onlyIfCategoriesEmpty = true)
+            } else {
+                val catCheck = db.collection("categories").limit(1).get().await()
+                if (catCheck.isEmpty) {
+                    try {
+                        Firebase.functions
+                            .getHttpsCallable("ensureDefaultCatalog")
+                            .call()
+                            .await()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Cloud Function optional fallback if not yet deployed
+                    }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -305,6 +322,7 @@ class GoPrimeRepository(
                 "productId" to product.id,
                 "productName" to product.name.take(120),
                 "unitPriceCdf" to product.priceCdf,
+                "unitPriceUsdCents" to product.effectivePriceUsdCents,
                 "quantity" to clampedQty,
                 "imageUrl" to product.imageUrl.takeIf { it.isNotBlank() }?.take(500),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -843,12 +861,96 @@ class GoPrimeRepository(
         )
     }
 
+    suspend fun seedDefaultSevenCatalogs(onlyIfCategoriesEmpty: Boolean = false): Result<Int> {
+        requireUserId()
+        var currentPath = "categories"
+        return try {
+            val existingCategoriesSnap = db.collection("categories").get().await()
+            if (onlyIfCategoriesEmpty && !existingCategoriesSnap.isEmpty) {
+                return Result.success(0)
+            }
+
+            val existingCategoryIds = existingCategoriesSnap.documents.map { it.id }.toSet()
+            val existingProductsSnap = db.collection("products").get().await()
+            val existingProductIds = existingProductsSnap.documents.map { it.id }.toSet()
+
+            val categoriesBatch = db.batch()
+            var categoriesOpsCount = 0
+
+            GoPrimeCatalogSeed.defaultCategories.forEach { cat ->
+                if (cat.id !in existingCategoryIds) {
+                    val payload = mapOf(
+                        "name" to cat.name.take(60),
+                        "description" to cat.description.take(200),
+                        "slug" to cat.slug.take(40),
+                        "tagline" to cat.tagline.take(140),
+                        "iconKey" to cat.iconKey.take(40),
+                        "sortOrder" to cat.sortOrder,
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    categoriesBatch.set(db.collection("categories").document(cat.id), payload)
+                    categoriesOpsCount++
+                }
+            }
+
+            if (categoriesOpsCount > 0) {
+                categoriesBatch.commit().await()
+            }
+
+            currentPath = "products"
+            val productsBatch = db.batch()
+            var productsOpsCount = 0
+
+            GoPrimeCatalogSeed.defaultProducts.forEach { prod ->
+                if (prod.id !in existingProductIds) {
+                    val payload = mapOf(
+                        "name" to prod.name.take(120),
+                        "shortDescription" to prod.shortDescription.take(220),
+                        "description" to prod.description.take(1000),
+                        "categoryId" to prod.categoryId,
+                        "categoryName" to prod.categoryName.take(60),
+                        "priceCdf" to prod.priceCdf,
+                        "priceUsdCents" to prod.priceUsdCents,
+                        "compareAtPriceUsdCents" to prod.compareAtPriceUsdCents,
+                        "stock" to prod.stock,
+                        "featured" to prod.featured,
+                        "newArrival" to prod.newArrival,
+                        "popular" to prod.popular,
+                        "onSale" to prod.onSale,
+                        "popularityScore" to prod.popularityScore,
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    productsBatch.set(db.collection("products").document(prod.id), payload)
+                    productsOpsCount++
+                }
+            }
+
+            if (productsOpsCount > 0) {
+                productsBatch.commit().await()
+            }
+            Result.success(categoriesOpsCount + productsOpsCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, currentPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveCategory(
         categoryId: String?,
         name: String,
         description: String,
         sortOrder: Long,
-        active: Boolean
+        active: Boolean,
+        slug: String = "",
+        tagline: String = "",
+        iconKey: String = "",
+        imageUrl: String = ""
     ): Result<Unit> {
         requireUserId()
         val docRef = if (categoryId.isNullOrBlank()) {
@@ -859,10 +961,20 @@ class GoPrimeRepository(
         return try {
             require(name.trim().length in 1..60) { "Nom de catégorie requis (1-60 car.)." }
             require(description.trim().length <= 200) { "Description trop longue." }
+            val resolvedSlug = slug.trim().ifBlank {
+                name.trim().lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "_")
+                    .trim('_')
+                    .take(40)
+            }
             if (categoryId.isNullOrBlank()) {
                 val payload = mapOf(
                     "name" to name.trim(),
                     "description" to description.trim().takeIf { it.isNotEmpty() },
+                    "slug" to resolvedSlug.takeIf { it.isNotEmpty() },
+                    "tagline" to tagline.trim().takeIf { it.isNotEmpty() }?.take(140),
+                    "iconKey" to iconKey.trim().takeIf { it.isNotEmpty() }?.take(40),
+                    "imageUrl" to imageUrl.trim().takeIf { it.isNotEmpty() }?.take(500),
                     "sortOrder" to sortOrder.coerceIn(0L, 10000L),
                     "active" to active,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -870,15 +982,20 @@ class GoPrimeRepository(
                 ).filterValues { it != null }
                 docRef.set(payload).await()
             } else {
-                docRef.update(
-                    mapOf(
-                        "name" to name.trim(),
-                        "description" to description.trim(),
-                        "sortOrder" to sortOrder.coerceIn(0L, 10000L),
-                        "active" to active,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val updates = mutableMapOf<String, Any>(
+                    "name" to name.trim(),
+                    "description" to description.trim(),
+                    "slug" to resolvedSlug,
+                    "tagline" to tagline.trim().take(140),
+                    "imageUrl" to imageUrl.trim().take(500),
+                    "sortOrder" to sortOrder.coerceIn(0L, 10000L),
+                    "active" to active,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (iconKey.trim().isNotEmpty()) {
+                    updates["iconKey"] = iconKey.trim().take(40)
+                }
+                docRef.update(updates).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -985,7 +1102,15 @@ class GoPrimeRepository(
         storagePath: String,
         featured: Boolean,
         active: Boolean,
-        isNewProductWithPreallocatedId: Boolean = false
+        isNewProductWithPreallocatedId: Boolean = false,
+        shortDescription: String = "",
+        priceUsdCents: Long = 0L,
+        compareAtPriceUsdCents: Long = 0L,
+        galleryImageUrls: List<String> = emptyList(),
+        newArrival: Boolean = false,
+        popular: Boolean = false,
+        onSale: Boolean = false,
+        popularityScore: Long = 0L
     ): Result<Unit> {
         requireUserId()
         val isCreate = productId.isNullOrBlank() || isNewProductWithPreallocatedId
@@ -997,21 +1122,43 @@ class GoPrimeRepository(
         return try {
             require(name.trim().length in 1..120) { "Nom du produit requis." }
             require(description.trim().length <= 1000) { "Description trop longue." }
+            require(shortDescription.trim().length <= 220) { "Description courte trop longue." }
             require(category.id.isNotBlank()) { "Catégorie requise." }
-            require(priceCdf > 0L) { "Le prix en CDF doit être supérieur à 0." }
+            val resolvedPriceCdf = if (priceCdf > 0L) priceCdf else usdCentsToCdf(priceUsdCents)
+            require(resolvedPriceCdf > 0L) { "Le prix doit être supérieur à 0." }
             require(stock >= 0L) { "Le stock ne peut pas être négatif." }
+
+            val sanitizedGallery = galleryImageUrls
+                .map { it.trim().take(500) }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(8)
+            val resolvedMainImage = imageUrl.trim().take(500).ifBlank {
+                sanitizedGallery.firstOrNull().orEmpty()
+            }
+            val resolvedUsdCents = if (priceUsdCents > 0L) priceUsdCents else com.example.data.model.cdfToUsdCents(resolvedPriceCdf)
+            val resolvedCompareCents = compareAtPriceUsdCents.coerceAtLeast(0L)
+            val resolvedPopularity = if (popularityScore > 0L) popularityScore else if (popular) 85L else if (featured) 80L else 50L
 
             if (isCreate) {
                 val payload = mapOf(
                     "name" to name.trim(),
+                    "shortDescription" to shortDescription.trim().take(220),
                     "description" to description.trim(),
                     "categoryId" to category.id,
                     "categoryName" to category.name.take(60),
-                    "priceCdf" to priceCdf,
+                    "priceCdf" to resolvedPriceCdf,
+                    "priceUsdCents" to resolvedUsdCents,
+                    "compareAtPriceUsdCents" to resolvedCompareCents,
                     "stock" to stock,
-                    "imageUrl" to imageUrl.trim().takeIf { it.isNotEmpty() }?.take(500),
+                    "imageUrl" to resolvedMainImage.takeIf { it.isNotEmpty() },
+                    "galleryImageUrls" to sanitizedGallery.takeIf { it.isNotEmpty() },
                     "storagePath" to storagePath.trim().takeIf { it.isNotEmpty() }?.take(300),
                     "featured" to featured,
+                    "newArrival" to newArrival,
+                    "popular" to popular,
+                    "onSale" to onSale,
+                    "popularityScore" to resolvedPopularity,
                     "active" to active,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1020,16 +1167,24 @@ class GoPrimeRepository(
             } else {
                 val updates = mutableMapOf<String, Any>(
                     "name" to name.trim(),
+                    "shortDescription" to shortDescription.trim().take(220),
                     "description" to description.trim(),
                     "categoryId" to category.id,
                     "categoryName" to category.name.take(60),
-                    "priceCdf" to priceCdf,
+                    "priceCdf" to resolvedPriceCdf,
+                    "priceUsdCents" to resolvedUsdCents,
+                    "compareAtPriceUsdCents" to resolvedCompareCents,
                     "stock" to stock,
+                    "imageUrl" to resolvedMainImage,
+                    "galleryImageUrls" to sanitizedGallery,
                     "featured" to featured,
+                    "newArrival" to newArrival,
+                    "popular" to popular,
+                    "onSale" to onSale,
+                    "popularityScore" to resolvedPopularity,
                     "active" to active,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (imageUrl.trim().isNotEmpty()) updates["imageUrl"] = imageUrl.trim().take(500)
                 if (storagePath.trim().isNotEmpty()) updates["storagePath"] = storagePath.trim().take(300)
                 docRef.update(updates).await()
             }

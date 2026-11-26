@@ -70,6 +70,7 @@ service cloud.firestore {
       return data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
         data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
         data.unitPriceCdf is int && data.unitPriceCdf >= 0 && data.unitPriceCdf <= 1000000000 &&
+        (!('unitPriceUsdCents' in data) || (data.unitPriceUsdCents is int && data.unitPriceUsdCents >= 0 && data.unitPriceUsdCents <= 100000000)) &&
         data.quantity is int && data.quantity >= 1 && data.quantity <= 99 &&
         (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -78,6 +79,10 @@ service cloud.firestore {
     function isValidCategory(data) {
       return data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
         (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
+        (!('slug' in data) || (data.slug is string && data.slug.size() <= 40)) &&
+        (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 140)) &&
+        (!('iconKey' in data) || (data.iconKey is string && data.iconKey.size() <= 40)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
         data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
         data.active is bool &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -86,14 +91,22 @@ service cloud.firestore {
 
     function isValidProduct(data) {
       return data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('shortDescription' in data) || (data.shortDescription is string && data.shortDescription.size() <= 220)) &&
         data.description is string && data.description.size() <= 1000 &&
         data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 128 &&
         data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 60 &&
         data.priceCdf is int && data.priceCdf > 0 && data.priceCdf <= 1000000000 &&
+        (!('priceUsdCents' in data) || (data.priceUsdCents is int && data.priceUsdCents >= 0 && data.priceUsdCents <= 100000000)) &&
+        (!('compareAtPriceUsdCents' in data) || (data.compareAtPriceUsdCents is int && data.compareAtPriceUsdCents >= 0 && data.compareAtPriceUsdCents <= 100000000)) &&
         data.stock is int && data.stock >= 0 && data.stock <= 1000000 &&
         (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        (!('galleryImageUrls' in data) || (data.galleryImageUrls is list && data.galleryImageUrls.size() <= 8 && (data.galleryImageUrls.size() == 0 || data.galleryImageUrls[0] is string))) &&
         (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300)) &&
         data.featured is bool &&
+        (!('newArrival' in data) || data.newArrival is bool) &&
+        (!('popular' in data) || data.popular is bool) &&
+        (!('onSale' in data) || data.onSale is bool) &&
+        (!('popularityScore' in data) || (data.popularityScore is int && data.popularityScore >= 0 && data.popularityScore <= 10000000)) &&
         data.active is bool &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -226,7 +239,7 @@ service cloud.firestore {
                                  isValidId(productId) &&
                                  incoming().productId == productId &&
                                  incoming().keys().hasAll(['productId', 'productName', 'unitPriceCdf', 'quantity', 'updatedAt']) &&
-                                 incoming().keys().hasOnly(['productId', 'productName', 'unitPriceCdf', 'quantity', 'imageUrl', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['productId', 'productName', 'unitPriceCdf', 'unitPriceUsdCents', 'quantity', 'imageUrl', 'updatedAt']) &&
                                  isValidCartItem(incoming());
         allow delete: if isOwner(userId) && isValidId(productId);
       }
@@ -238,13 +251,13 @@ service cloud.firestore {
       allow create: if isAdmin() &&
                        isValidId(categoryId) &&
                        incoming().keys().hasAll(['name', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['name', 'description', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'description', 'slug', 'tagline', 'iconKey', 'imageUrl', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
                        isValidCategory(incoming());
       allow update: if isAdmin() &&
                        isValidId(categoryId) &&
                        isValidCategory(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'sortOrder', 'active', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'slug', 'tagline', 'iconKey', 'imageUrl', 'sortOrder', 'active', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(categoryId);
     }
 
@@ -254,14 +267,15 @@ service cloud.firestore {
       allow create: if isAdmin() &&
                        isValidId(productId) &&
                        incoming().keys().hasAll(['name', 'description', 'categoryId', 'categoryName', 'priceCdf', 'stock', 'featured', 'active', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['name', 'description', 'categoryId', 'categoryName', 'priceCdf', 'stock', 'imageUrl', 'storagePath', 'featured', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'shortDescription', 'description', 'categoryId', 'categoryName', 'priceCdf', 'priceUsdCents', 'compareAtPriceUsdCents', 'stock', 'imageUrl', 'galleryImageUrls', 'storagePath', 'featured', 'newArrival', 'popular', 'onSale', 'popularityScore', 'active', 'createdAt', 'updatedAt']) &&
                        isValidProduct(incoming()) &&
-                       exists(/databases/$(database)/documents/categories/$(incoming().categoryId));
+                       (exists(/databases/$(database)/documents/categories/$(incoming().categoryId)) ||
+                        existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId)));
       allow update: if isAdmin() &&
                        isValidId(productId) &&
                        isValidProduct(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'categoryId', 'categoryName', 'priceCdf', 'stock', 'imageUrl', 'storagePath', 'featured', 'active', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortDescription', 'description', 'categoryId', 'categoryName', 'priceCdf', 'priceUsdCents', 'compareAtPriceUsdCents', 'stock', 'imageUrl', 'galleryImageUrls', 'storagePath', 'featured', 'newArrival', 'popular', 'onSale', 'popularityScore', 'active', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(productId);
     }
 

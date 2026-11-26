@@ -4,16 +4,13 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,26 +26,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -56,13 +48,10 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -80,11 +69,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,10 +82,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import com.example.R
 import com.example.data.model.CartItem
-import com.example.data.model.Category
 import com.example.data.model.DEFAULT_ADMIN_WHATSAPP_PHONE
 import com.example.data.model.DeliveryStatusCategory
 import com.example.data.model.DeliveryZone
@@ -109,7 +95,6 @@ import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
 import com.example.data.model.Product
 import com.example.data.model.UserProfile
-import com.example.data.model.UserRole
 import com.example.data.preferences.AppThemeMode
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.CdfPriceText
@@ -126,742 +111,12 @@ import com.example.ui.components.ThemeToggleCard
 import com.example.ui.components.WhatsappStatusBadge
 import com.example.ui.components.formatCdf
 import com.example.ui.components.formatTimestamp
-import com.example.ui.state.ActiveSpace
-import com.example.ui.state.CatalogSortOption
+import com.example.ui.components.formatUsd
 import com.example.ui.state.GoPrimeViewModel
 import com.example.ui.state.UiState
 import com.example.ui.theme.StatusWarning
 import com.example.util.WhatsAppIntentService
-import java.util.Locale
 
-@Composable
-fun ClientCatalogScreen(
-    categoriesState: UiState<List<Category>>,
-    productsState: UiState<List<Product>>,
-    cartState: UiState<List<CartItem>>,
-    reviewsState: UiState<List<OrderReview>> = UiState.Success(emptyList()),
-    userProfile: UserProfile?,
-    viewModel: GoPrimeViewModel,
-    onOpenCart: () -> Unit
-) {
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedCategoryId by remember { mutableStateOf<String?>(null) }
-    var featuredOnly by remember { mutableStateOf(false) }
-    var sortOption by remember { mutableStateOf(CatalogSortOption.FEATURED) }
-    var sortMenuExpanded by remember { mutableStateOf(false) }
-    var selectedProduct by remember { mutableStateOf<Product?>(null) }
-
-    val allProducts = (productsState as? UiState.Success)?.data.orEmpty()
-    val allReviews = (reviewsState as? UiState.Success)?.data.orEmpty()
-    val dynamicCategories = (categoriesState as? UiState.Success)?.data.orEmpty()
-    val effectiveCategoryId = selectedCategoryId?.takeIf { id ->
-        dynamicCategories.any { it.id == id }
-    }
-    val productCountsByCategory = remember(allProducts) {
-        allProducts.groupingBy { it.categoryId }.eachCount()
-    }
-
-    val cartItems = (cartState as? UiState.Success)?.data.orEmpty()
-    val cartQtyByProduct = remember(cartItems) { cartItems.associate { it.productId to it.quantity } }
-
-    if (selectedProduct != null) {
-        val currentProduct = selectedProduct!!
-        val productReviews = remember(currentProduct.id, allReviews) {
-            allReviews.filter { currentProduct.id in it.productIds }
-        }
-        ProductDetailDialog(
-            product = currentProduct,
-            currentCartQty = cartQtyByProduct[currentProduct.id] ?: 0L,
-            productReviews = productReviews,
-            onDismiss = { selectedProduct = null },
-            onAddToCart = { qty ->
-                viewModel.setCartQuantity(currentProduct, qty)
-                selectedProduct = null
-            }
-        )
-    }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val columns = if (maxWidth >= 600.dp) 3 else 2
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("catalog_lazy_column"),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Bienvenue sur GoPrime",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Votre satisfaction, notre priorité • Livraison par quartier ou retrait en CDF.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
-                        )
-                        if (cartItems.isNotEmpty()) {
-                            Spacer(Modifier.height(10.dp))
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { onOpenCart() }
-                                    .testTag("banner_open_cart_button")
-                            ) {
-                                Text(
-                                    text = "Voir panier (${cartItems.sumOf { it.quantity }})",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSecondary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    AsyncImage(
-                        model = R.drawable.img_goprime_icon,
-                        contentDescription = "Emblème GoPrime",
-                        modifier = Modifier
-                            .size(76.dp)
-                            .clip(RoundedCornerShape(18.dp)),
-                        contentScale = ContentScale.Crop
-                    )
-                }
-            }
-        }
-
-        item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                label = { Text("Rechercher un produit...") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Rechercher") },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { searchQuery = "" },
-                            modifier = Modifier.testTag("catalog_search_clear")
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Effacer la recherche")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("catalog_search_input")
-            )
-        }
-
-        when (categoriesState) {
-            is UiState.Success -> {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.testTag("catalog_filter_bar")
-                        ) {
-                            item {
-                                FilterChip(
-                                    selected = effectiveCategoryId == null && !featuredOnly,
-                                    onClick = {
-                                        selectedCategoryId = null
-                                        featuredOnly = false
-                                    },
-                                    label = {
-                                        Text(
-                                            if (allProducts.isNotEmpty()) "Tout (${allProducts.size})"
-                                            else "Tout"
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("filter_chip_all")
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = featuredOnly,
-                                    onClick = { featuredOnly = !featuredOnly },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Star,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    label = { Text("En vedette") },
-                                    modifier = Modifier.testTag("filter_chip_featured")
-                                )
-                            }
-                            items(dynamicCategories, key = { it.id }) { cat ->
-                                val count = productCountsByCategory[cat.id] ?: 0
-                                FilterChip(
-                                    selected = effectiveCategoryId == cat.id,
-                                    onClick = {
-                                        selectedCategoryId = if (effectiveCategoryId == cat.id) null else cat.id
-                                    },
-                                    label = {
-                                        Text(
-                                            if (allProducts.isNotEmpty()) "${cat.name} ($count)"
-                                            else cat.name
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("filter_chip_category_${cat.id}")
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box {
-                                AssistChip(
-                                    onClick = { sortMenuExpanded = true },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Sort,
-                                            contentDescription = "Trier",
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    label = { Text("Trier : ${sortOption.labelFr}") },
-                                    modifier = Modifier.testTag("catalog_sort_chip")
-                                )
-                                DropdownMenu(
-                                    expanded = sortMenuExpanded,
-                                    onDismissRequest = { sortMenuExpanded = false }
-                                ) {
-                                    CatalogSortOption.entries.forEach { option ->
-                                        DropdownMenuItem(
-                                            text = { Text(option.labelFr) },
-                                            trailingIcon = {
-                                                if (sortOption == option) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Check,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            },
-                                            onClick = {
-                                                sortOption = option
-                                                sortMenuExpanded = false
-                                            },
-                                            modifier = Modifier.testTag("sort_option_${option.name.lowercase()}")
-                                        )
-                                    }
-                                }
-                            }
-
-                            val hasActiveFilter = effectiveCategoryId != null ||
-                                featuredOnly ||
-                                searchQuery.isNotBlank() ||
-                                sortOption != CatalogSortOption.FEATURED
-                            if (hasActiveFilter) {
-                                TextButton(
-                                    onClick = {
-                                        selectedCategoryId = null
-                                        featuredOnly = false
-                                        searchQuery = ""
-                                        sortOption = CatalogSortOption.FEATURED
-                                    },
-                                    modifier = Modifier.testTag("catalog_reset_filters")
-                                ) {
-                                    Text("Réinitialiser")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            is UiState.Error -> {
-                item { ErrorStateCard(categoriesState.message) }
-            }
-            UiState.Loading -> {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Chargement des catégories Firestore...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        when (productsState) {
-            UiState.Loading -> {
-                item { LoadingStateView("Chargement du catalogue...") }
-            }
-            is UiState.Error -> {
-                item { ErrorStateCard(productsState.message) }
-            }
-            is UiState.Success -> {
-                val filtered = GoPrimeViewModel.filterAndSortProducts(
-                    products = productsState.data,
-                    selectedCategoryId = effectiveCategoryId,
-                    featuredOnly = featuredOnly,
-                    searchQuery = searchQuery,
-                    sortOption = sortOption
-                )
-
-                if (filtered.isEmpty()) {
-                    item {
-                        val isAdmin = userProfile?.parsedRole == UserRole.ADMIN
-                        val isCatalogEmpty = productsState.data.isEmpty()
-                        EmptyCatalogCard(
-                            title = if (isCatalogEmpty) "Catalogue en attente" else "Aucun résultat",
-                            subtitle = if (isCatalogEmpty) {
-                                "Le catalogue GoPrime est géré exclusivement par l'administrateur. Aucun produit fictif n'est pré-rempli."
-                            } else {
-                                "Aucun produit ne correspond aux filtres ou à la catégorie sélectionnée."
-                            },
-                            actionLabel = when {
-                                isAdmin && isCatalogEmpty -> "Gérer le catalogue (Admin)"
-                                !isCatalogEmpty -> "Réinitialiser les filtres"
-                                else -> null
-                            },
-                            onAction = when {
-                                isAdmin && isCatalogEmpty -> {
-                                    { viewModel.switchSpace(ActiveSpace.ADMIN) }
-                                }
-                                !isCatalogEmpty -> {
-                                    {
-                                        selectedCategoryId = null
-                                        featuredOnly = false
-                                        searchQuery = ""
-                                        sortOption = CatalogSortOption.FEATURED
-                                    }
-                                }
-                                else -> null
-                            }
-                        )
-                    }
-                } else {
-                    val activeCatName = dynamicCategories.firstOrNull { it.id == effectiveCategoryId }?.name
-                    item {
-                        SectionHeader(
-                            title = if (activeCatName != null) "$activeCatName (${filtered.size})" else "Catalogue GoPrime (${filtered.size})",
-                            subtitle = "Prix en CDF • Tri : ${sortOption.labelFr} • Touchez un produit pour voir la fiche"
-                        )
-                    }
-                    val productRows = filtered.chunked(columns)
-                    items(
-                        items = productRows,
-                        key = { row -> row.joinToString("_") { it.id } }
-                    ) { rowProducts ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            rowProducts.forEach { product ->
-                                val qtyInCart = cartQtyByProduct[product.id] ?: 0L
-                                val (avgRating, ratingCount) = remember(product.id, allReviews) {
-                                    GoPrimeViewModel.summarizeProductReviews(product.id, allReviews)
-                                }
-                                Box(modifier = Modifier.weight(1f)) {
-                                    ProductCatalogGridCard(
-                                        product = product,
-                                        qtyInCart = qtyInCart,
-                                        averageRating = avgRating,
-                                        reviewCount = ratingCount,
-                                        onClick = { selectedProduct = product },
-                                        onQuickAdd = {
-                                            viewModel.addToCart(product, delta = 1L, existingQty = qtyInCart)
-                                        },
-                                        onQuickDecrement = {
-                                            viewModel.setCartQuantity(product, qtyInCart - 1L)
-                                        }
-                                    )
-                                }
-                            }
-                            repeat(columns - rowProducts.size) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    }
-}
-
-@Composable
-private fun ProductCatalogGridCard(
-    product: Product,
-    qtyInCart: Long,
-    averageRating: Double = 0.0,
-    reviewCount: Int = 0,
-    onClick: () -> Unit,
-    onQuickAdd: () -> Unit,
-    onQuickDecrement: () -> Unit
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .testTag("product_card_${product.id}"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1.15f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Inventory2,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                    modifier = Modifier.size(36.dp)
-                )
-                if (product.imageUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = product.imageUrl,
-                        contentDescription = product.name,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                ) {
-                    Text(
-                        text = product.categoryName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-
-                if (product.featured) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Star,
-                                contentDescription = "En vedette",
-                                tint = MaterialTheme.colorScheme.onSecondary,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Text(
-                                text = "Top",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = product.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    minLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                CdfPriceText(amount = product.priceCdf)
-
-                if (reviewCount > 0) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = "Note produit",
-                            tint = StatusWarning,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = String.format(Locale.US, "%.1f (%d)", averageRating, reviewCount),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                Text(
-                    text = if (product.stock > 0L) "En stock : ${product.stock}" else "Rupture de stock",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (product.stock > 0L) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(Modifier.height(2.dp))
-
-                if (qtyInCart > 0L) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = onQuickDecrement,
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Remove,
-                                    contentDescription = "Retirer 1",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                            Text(
-                                text = "$qtyInCart",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            IconButton(
-                                onClick = onQuickAdd,
-                                enabled = product.stock > qtyInCart,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("add_to_cart_${product.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Add,
-                                    contentDescription = "Ajouter 1",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Button(
-                        onClick = onQuickAdd,
-                        enabled = product.stock > 0L,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("add_to_cart_${product.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AddShoppingCart,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (product.stock > 0L) "Ajouter" else "Épuisé",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProductDetailDialog(
-    product: Product,
-    currentCartQty: Long,
-    productReviews: List<OrderReview> = emptyList(),
-    onDismiss: () -> Unit,
-    onAddToCart: (Long) -> Unit
-) {
-    var quantity by remember(product.id) {
-        mutableLongStateOf(if (currentCartQty > 0) currentCartQty else 1L)
-    }
-    BackHandler { onDismiss() }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(product.name) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (product.imageUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = product.imageUrl,
-                        contentDescription = product.name,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(160.dp)
-                            .clip(RoundedCornerShape(14.dp)),
-                        contentScale = ContentScale.Crop
-                    )
-                }
-                Text(
-                    text = product.categoryName,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-                CdfPriceText(amount = product.priceCdf)
-                if (productReviews.isNotEmpty()) {
-                    val avg = productReviews.map { it.productRating }.average()
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        StarRatingBar(rating = avg.toInt().coerceIn(1, 5), starSize = 16.dp)
-                        Text(
-                            text = String.format(Locale.US, "%.1f / 5 (%d avis)", avg, productReviews.size),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Text(
-                    text = product.description.ifBlank { "Aucune description complémentaire." },
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    text = "Stock disponible : ${product.stock}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                val comments = productReviews.filter { it.comment.isNotBlank() }.take(3)
-                if (comments.isNotEmpty()) {
-                    HorizontalDivider()
-                    Text("Avis clients récents", style = MaterialTheme.typography.labelLarge)
-                    comments.forEach { rev ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = rev.customerName.ifBlank { "Client" },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "${rev.productRating}/5 ★",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = StatusWarning,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Text(
-                                    text = rev.comment,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        }
-                    }
-                }
-                if (product.stock > 0) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        IconButton(
-                            onClick = { if (quantity > 1) quantity-- },
-                            enabled = quantity > 1
-                        ) {
-                            Icon(Icons.Filled.Remove, contentDescription = "Diminuer")
-                        }
-                        Text(
-                            text = quantity.toString(),
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        IconButton(
-                            onClick = { if (quantity < product.stock && quantity < 99) quantity++ },
-                            enabled = quantity < product.stock && quantity < 99
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = "Augmenter")
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onAddToCart(quantity) },
-                enabled = product.stock > 0
-            ) {
-                Text("Ajouter (${formatCdf(product.priceCdf * quantity)})")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Fermer")
-            }
-        }
-    )
-}
 
 @Composable
 fun ClientCartAndCheckoutScreen(
@@ -907,6 +162,7 @@ fun ClientCartAndCheckoutScreen(
         )
     }
 
+    val subtotalUsdCents = cartItems.sumOf { it.lineTotalUsdCents }
     val subtotalCdf = liveQuote?.subtotalCdf ?: cartItems.sumOf { it.lineTotalCdf }
     val deliveryFeeCdf = liveQuote?.deliveryFeeCdf
         ?: if (fulfillmentMode == FulfillmentMode.DELIVERY) selectedZone?.feeCdf ?: 0L else 0L
@@ -948,7 +204,7 @@ fun ClientCartAndCheckoutScreen(
         item {
             SectionHeader(
                 title = "Validation de commande (${cartItems.sumOf { it.quantity }})",
-                subtitle = "Montants et frais calculés en CDF"
+                subtitle = "Sous-total ${formatUsd(subtotalUsdCents)} • Livraison & règlement en CDF"
             )
         }
 
@@ -964,14 +220,30 @@ fun ClientCartAndCheckoutScreen(
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (item.imageUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = item.imageUrl,
+                            contentDescription = item.productName,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(10.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(item.productName, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "${formatCdf(item.unitPriceCdf)} × ${item.quantity}",
+                            "${formatUsd(item.effectiveUnitPriceUsdCents)} × ${item.quantity} (${formatCdf(item.unitPriceCdf)})",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        CdfPriceText(amount = item.lineTotalCdf)
+                        Text(
+                            text = "${formatUsd(item.lineTotalUsdCents)} • ≈ ${formatCdf(item.lineTotalCdf)}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
@@ -1269,7 +541,10 @@ fun ClientCartAndCheckoutScreen(
 
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Sous-total produits")
-                        Text(formatCdf(subtotalCdf), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "${formatUsd(subtotalUsdCents)} (≈ ${formatCdf(subtotalCdf)})",
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
@@ -1534,7 +809,7 @@ fun ClientOrdersScreen(
                                         )
                                     }
                                     Icon(
-                                        imageVector = Icons.Filled.ReceiptLong,
+                                        imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f),
                                         modifier = Modifier.size(30.dp)

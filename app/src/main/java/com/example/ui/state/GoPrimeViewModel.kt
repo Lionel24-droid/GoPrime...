@@ -49,9 +49,18 @@ enum class ActiveSpace(val labelFr: String) {
 
 enum class CatalogSortOption(val labelFr: String) {
     FEATURED("Pertinence"),
-    PRICE_ASC("Prix croissant"),
-    PRICE_DESC("Prix décroissant"),
+    POPULARITY("Popularité"),
+    NEWEST("Nouveautés"),
+    PRICE_ASC("Prix croissant (USD)"),
+    PRICE_DESC("Prix décroissant (USD)"),
     NAME_ASC("Nom A–Z")
+}
+
+enum class PriceRangeFilter(val labelFr: String) {
+    ALL("Tous les prix"),
+    UNDER_25("Moins de $25"),
+    BETWEEN_25_100("$25 – $100"),
+    OVER_100("Plus de $100")
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -156,6 +165,16 @@ class GoPrimeViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = 0
+        )
+
+    val cartTotalUsdCents: StateFlow<Long> = cartState
+        .map { state ->
+            ((state as? UiState.Success)?.data.orEmpty()).sumOf { it.lineTotalUsdCents }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = 0L
         )
 
     val customerOrdersState: StateFlow<UiState<List<Order>>> =
@@ -290,6 +309,7 @@ class GoPrimeViewModel(
                 productId = product.id,
                 productName = product.name.take(120),
                 unitPriceCdf = product.priceCdf,
+                unitPriceUsdCents = product.effectivePriceUsdCents,
                 quantity = targetQty,
                 imageUrl = product.imageUrl
             )
@@ -411,15 +431,46 @@ class GoPrimeViewModel(
         }
     }
 
+    fun seedDefaultSevenCatalogs() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.seedDefaultSevenCatalogs(onlyIfCategoriesEmpty = false)
+            _isBusy.value = false
+            result.onSuccess { added ->
+                _feedbackMessage.value = if (added > 0) {
+                    "$added élément(s) des 7 catalogues GoPrime importé(s)."
+                } else {
+                    "Les 7 catalogues GoPrime sont déjà présents."
+                }
+            }.onFailure { err ->
+                _feedbackMessage.value = err.localizedMessage ?: "Impossible d'importer les catalogues."
+            }
+        }
+    }
+
     fun saveCategory(
         categoryId: String?,
         name: String,
         description: String,
         sortOrder: Long,
-        active: Boolean
+        active: Boolean,
+        slug: String = "",
+        tagline: String = "",
+        iconKey: String = "",
+        imageUrl: String = ""
     ) {
         runMutation("Catégorie enregistrée") {
-            repository.saveCategory(categoryId, name, description, sortOrder, active)
+            repository.saveCategory(
+                categoryId = categoryId,
+                name = name,
+                description = description,
+                sortOrder = sortOrder,
+                active = active,
+                slug = slug,
+                tagline = tagline,
+                iconKey = iconKey,
+                imageUrl = imageUrl
+            )
         }
     }
 
@@ -441,7 +492,15 @@ class GoPrimeViewModel(
         featured: Boolean,
         active: Boolean,
         pickedPhotoUri: Uri? = null,
-        context: Context? = null
+        context: Context? = null,
+        shortDescription: String = "",
+        priceUsdCents: Long = 0L,
+        compareAtPriceUsdCents: Long = 0L,
+        galleryImageUrls: List<String> = emptyList(),
+        newArrival: Boolean = false,
+        popular: Boolean = false,
+        onSale: Boolean = false,
+        popularityScore: Long = 0L
     ) {
         runMutation("Produit enregistré") {
             var finalImageUrl = imageUrl
@@ -465,6 +524,14 @@ class GoPrimeViewModel(
                 finalStoragePath = uploadedPath
             }
 
+            val mergedGallery = buildList {
+                if (finalImageUrl.isNotBlank()) add(finalImageUrl.trim())
+                galleryImageUrls.forEach { url ->
+                    val trimmed = url.trim()
+                    if (trimmed.isNotBlank() && trimmed !in this) add(trimmed)
+                }
+            }
+
             repository.saveProduct(
                 productId = preallocatedId,
                 name = name,
@@ -476,7 +543,15 @@ class GoPrimeViewModel(
                 storagePath = finalStoragePath,
                 featured = featured,
                 active = active,
-                isNewProductWithPreallocatedId = isNewPreallocated
+                isNewProductWithPreallocatedId = isNewPreallocated,
+                shortDescription = shortDescription,
+                priceUsdCents = priceUsdCents,
+                compareAtPriceUsdCents = compareAtPriceUsdCents,
+                galleryImageUrls = mergedGallery,
+                newArrival = newArrival,
+                popular = popular,
+                onSale = onSale,
+                popularityScore = popularityScore
             )
         }
     }
@@ -584,29 +659,61 @@ class GoPrimeViewModel(
             selectedCategoryId: String?,
             featuredOnly: Boolean,
             searchQuery: String,
-            sortOption: CatalogSortOption
+            sortOption: CatalogSortOption,
+            inStockOnly: Boolean = false,
+            newArrivalsOnly: Boolean = false,
+            popularOnly: Boolean = false,
+            onSaleOnly: Boolean = false,
+            priceRange: PriceRangeFilter = PriceRangeFilter.ALL
         ): List<Product> {
             val q = searchQuery.trim()
             val filtered = products.filter { product ->
                 val matchesCategory = selectedCategoryId == null || product.categoryId == selectedCategoryId
                 val matchesFeatured = !featuredOnly || product.featured
+                val matchesAvailability = !inStockOnly || product.stock > 0L
+                val matchesNew = !newArrivalsOnly || product.newArrival
+                val matchesPopular = !popularOnly || product.popular || product.popularityScore >= 85L
+                val matchesSale = !onSaleOnly || product.onSale
+                val usdCents = product.effectivePriceUsdCents
+                val matchesPrice = when (priceRange) {
+                    PriceRangeFilter.ALL -> true
+                    PriceRangeFilter.UNDER_25 -> usdCents < 2500L
+                    PriceRangeFilter.BETWEEN_25_100 -> usdCents in 2500L..10000L
+                    PriceRangeFilter.OVER_100 -> usdCents > 10000L
+                }
                 val matchesSearch = q.isEmpty() ||
                     product.name.contains(q, ignoreCase = true) ||
+                    product.shortDescription.contains(q, ignoreCase = true) ||
                     product.description.contains(q, ignoreCase = true) ||
                     product.categoryName.contains(q, ignoreCase = true)
-                matchesCategory && matchesFeatured && matchesSearch
+                matchesCategory && matchesFeatured && matchesAvailability &&
+                    matchesNew && matchesPopular && matchesSale &&
+                    matchesPrice && matchesSearch
             }
             return when (sortOption) {
                 CatalogSortOption.FEATURED -> filtered.sortedWith(
                     compareByDescending<Product> { it.featured }
+                        .thenByDescending { it.popular }
+                        .thenByDescending { it.popularityScore }
                         .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
                 )
+                CatalogSortOption.POPULARITY -> filtered.sortedWith(
+                    compareByDescending<Product> { it.popular }
+                        .thenByDescending { it.popularityScore }
+                        .thenByDescending { it.featured }
+                        .thenBy { it.name.lowercase() }
+                )
+                CatalogSortOption.NEWEST -> filtered.sortedWith(
+                    compareByDescending<Product> { it.newArrival }
+                        .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
+                        .thenBy { it.name.lowercase() }
+                )
                 CatalogSortOption.PRICE_ASC -> filtered.sortedWith(
-                    compareBy<Product> { it.priceCdf }
+                    compareBy<Product> { it.effectivePriceUsdCents }
                         .thenBy { it.name.lowercase() }
                 )
                 CatalogSortOption.PRICE_DESC -> filtered.sortedWith(
-                    compareByDescending<Product> { it.priceCdf }
+                    compareByDescending<Product> { it.effectivePriceUsdCents }
                         .thenBy { it.name.lowercase() }
                 )
                 CatalogSortOption.NAME_ASC -> filtered.sortedBy { it.name.lowercase() }

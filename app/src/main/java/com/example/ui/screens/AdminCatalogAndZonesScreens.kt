@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
@@ -38,6 +39,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -69,14 +72,20 @@ import com.example.data.model.PaymentStatus
 import com.example.data.model.Product
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
+import com.example.data.model.usdCentsToCdf
+import com.example.ui.components.AdminCatalogListShimmer
 import com.example.ui.components.CdfPriceText
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.LoadingStateView
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatCdf
+import com.example.ui.components.formatUsd
+import com.example.ui.components.rememberShimmerProgress
 import com.example.ui.state.GoPrimeViewModel
 import com.example.ui.state.UiState
+import java.util.Locale
+import kotlin.math.roundToLong
 
 @Composable
 fun AdminDashboardTab(
@@ -209,7 +218,7 @@ fun AdminDashboardTab(
                         onClick = onNavigateCatalog,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Ajouter catégories & produits (CDF)")
+                        Text("Gérer les 7 catalogues & produits (USD)")
                     }
                     OutlinedButton(
                         onClick = onNavigateOrders,
@@ -267,8 +276,18 @@ fun AdminCatalogTab(
             initial = editingCategory,
             isBusy = isBusy,
             onDismiss = { showCategoryDialog = false },
-            onSave = { name, desc, sortOrder, active ->
-                viewModel.saveCategory(editingCategory?.id, name, desc, sortOrder, active)
+            onSave = { name, desc, sortOrder, active, slug, tagline, imageUrl ->
+                viewModel.saveCategory(
+                    categoryId = editingCategory?.id,
+                    name = name,
+                    description = desc,
+                    sortOrder = sortOrder,
+                    active = active,
+                    slug = slug,
+                    tagline = tagline,
+                    iconKey = editingCategory?.iconKey.orEmpty(),
+                    imageUrl = imageUrl
+                )
                 showCategoryDialog = false
             }
         )
@@ -281,20 +300,28 @@ fun AdminCatalogTab(
             categories = categories,
             isBusy = isBusy,
             onDismiss = { showProductDialog = false },
-            onSave = { name, desc, cat, price, stock, imgUrl, storagePath, featured, active, pickedUri ->
+            onSave = { draft ->
                 viewModel.saveProduct(
                     productId = editingProduct?.id,
-                    name = name,
-                    description = desc,
-                    category = cat,
-                    priceCdf = price,
-                    stock = stock,
-                    imageUrl = imgUrl,
-                    storagePath = storagePath,
-                    featured = featured,
-                    active = active,
-                    pickedPhotoUri = pickedUri,
-                    context = context
+                    name = draft.name,
+                    description = draft.description,
+                    category = draft.category,
+                    priceCdf = draft.priceCdf,
+                    stock = draft.stock,
+                    imageUrl = draft.imageUrl,
+                    storagePath = draft.storagePath,
+                    featured = draft.featured,
+                    active = draft.active,
+                    pickedPhotoUri = draft.pickedPhotoUri,
+                    context = context,
+                    shortDescription = draft.shortDescription,
+                    priceUsdCents = draft.priceUsdCents,
+                    compareAtPriceUsdCents = draft.compareAtPriceUsdCents,
+                    galleryImageUrls = draft.galleryImageUrls,
+                    newArrival = draft.newArrival,
+                    popular = draft.popular,
+                    onSale = draft.onSale,
+                    popularityScore = editingProduct?.popularityScore ?: if (draft.popular) 90L else 70L
                 )
                 showProductDialog = false
             }
@@ -307,9 +334,45 @@ fun AdminCatalogTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Architecture 7 Catalogues Go Prime",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        text = "Ajoutez, modifiez ou supprimez des catégories, galeries photo, badges et prix USD sans toucher au code.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.seedDefaultSevenCatalogs() },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_seed_seven_catalogs_button")
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Initialiser / Compléter les 7 catalogues Go Prime")
+                    }
+                }
+            }
+        }
+
+        item {
             SectionHeader(
                 title = "Catégories (${categories.size})",
-                subtitle = "Créez au moins une catégorie avant d'ajouter des produits",
+                subtitle = "Organisez vos rayons et visuels de catégories",
                 trailing = {
                     Button(
                         onClick = {
@@ -327,7 +390,14 @@ fun AdminCatalogTab(
         }
 
         when (categoriesState) {
-            UiState.Loading -> item { LoadingStateView("Chargement catégories...") }
+            UiState.Loading -> item {
+                val shimmerProgress by rememberShimmerProgress()
+                AdminCatalogListShimmer(
+                    count = 3,
+                    isCategory = true,
+                    progress = shimmerProgress
+                )
+            }
             is UiState.Error -> item { ErrorStateCard(categoriesState.message) }
             is UiState.Success -> {
                 items(categories, key = { it.id }) { cat ->
@@ -343,6 +413,13 @@ fun AdminCatalogTab(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(cat.name, style = MaterialTheme.typography.titleMedium)
+                                if (cat.tagline.isNotBlank()) {
+                                    Text(
+                                        text = cat.tagline,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 if (cat.description.isNotBlank()) {
                                     Text(cat.description, style = MaterialTheme.typography.bodySmall)
                                 }
@@ -371,7 +448,7 @@ fun AdminCatalogTab(
             Spacer(Modifier.height(6.dp))
             SectionHeader(
                 title = "Produits (${products.size})",
-                subtitle = "Prix en CDF & gestion du stock",
+                subtitle = "Prix USD (conversion CDF auto) • Stock & badges",
                 trailing = {
                     Button(
                         onClick = {
@@ -390,7 +467,14 @@ fun AdminCatalogTab(
         }
 
         when (productsState) {
-            UiState.Loading -> item { LoadingStateView("Chargement produits...") }
+            UiState.Loading -> item {
+                val shimmerProgress by rememberShimmerProgress()
+                AdminCatalogListShimmer(
+                    count = 5,
+                    isCategory = false,
+                    progress = shimmerProgress
+                )
+            }
             is UiState.Error -> item { ErrorStateCard(productsState.message) }
             is UiState.Success -> {
                 item {
@@ -430,6 +514,17 @@ fun AdminCatalogTab(
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (prod.imageUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = prod.imageUrl,
+                                    contentDescription = prod.name,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(10.dp)),
+                                    contentScale = ContentScale.Crop
+                                )
+                                Spacer(Modifier.width(10.dp))
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(prod.name, style = MaterialTheme.typography.titleMedium)
                                 Text(
@@ -437,15 +532,51 @@ fun AdminCatalogTab(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (prod.stock <= 5L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                CdfPriceText(amount = prod.priceCdf)
+                                Text(
+                                    text = "${formatUsd(prod.effectivePriceUsdCents)} • ≈ ${formatCdf(prod.priceCdf)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                val badgeLabels = buildList {
+                                    if (prod.newArrival) add("Nouveau")
+                                    if (prod.popular) add("Populaire")
+                                    if (prod.onSale) {
+                                        val pct = prod.discountPercent
+                                        add(if (pct > 0) "Promo -$pct%" else "Promotion")
+                                    }
+                                    if (!prod.active) add("Masqué")
+                                }
+                                if (badgeLabels.isNotEmpty()) {
+                                    Text(
+                                        text = badgeLabels.joinToString(" • "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = {
                                     if (prod.stock > 0L) {
                                         viewModel.saveProduct(
-                                            prod.id, prod.name, prod.description, prodCategory,
-                                            prod.priceCdf, prod.stock - 1L, prod.imageUrl, prod.storagePath,
-                                            prod.featured, prod.active
+                                            productId = prod.id,
+                                            name = prod.name,
+                                            description = prod.description,
+                                            category = prodCategory,
+                                            priceCdf = prod.priceCdf,
+                                            stock = prod.stock - 1L,
+                                            imageUrl = prod.imageUrl,
+                                            storagePath = prod.storagePath,
+                                            featured = prod.featured,
+                                            active = prod.active,
+                                            shortDescription = prod.shortDescription,
+                                            priceUsdCents = prod.effectivePriceUsdCents,
+                                            compareAtPriceUsdCents = prod.compareAtPriceUsdCents,
+                                            galleryImageUrls = prod.galleryImageUrls,
+                                            newArrival = prod.newArrival,
+                                            popular = prod.popular,
+                                            onSale = prod.onSale,
+                                            popularityScore = prod.popularityScore
                                         )
                                     }
                                 },
@@ -456,9 +587,24 @@ fun AdminCatalogTab(
                             IconButton(
                                 onClick = {
                                     viewModel.saveProduct(
-                                        prod.id, prod.name, prod.description, prodCategory,
-                                        prod.priceCdf, prod.stock + 1L, prod.imageUrl, prod.storagePath,
-                                        prod.featured, prod.active
+                                        productId = prod.id,
+                                        name = prod.name,
+                                        description = prod.description,
+                                        category = prodCategory,
+                                        priceCdf = prod.priceCdf,
+                                        stock = prod.stock + 1L,
+                                        imageUrl = prod.imageUrl,
+                                        storagePath = prod.storagePath,
+                                        featured = prod.featured,
+                                        active = prod.active,
+                                        shortDescription = prod.shortDescription,
+                                        priceUsdCents = prod.effectivePriceUsdCents,
+                                        compareAtPriceUsdCents = prod.compareAtPriceUsdCents,
+                                        galleryImageUrls = prod.galleryImageUrls,
+                                        newArrival = prod.newArrival,
+                                        popular = prod.popular,
+                                        onSale = prod.onSale,
+                                        popularityScore = prod.popularityScore
                                     )
                                 },
                                 enabled = !isBusy
@@ -482,15 +628,45 @@ fun AdminCatalogTab(
     }
 }
 
+private data class AdminProductDraft(
+    val name: String,
+    val shortDescription: String,
+    val description: String,
+    val category: Category,
+    val priceUsdCents: Long,
+    val compareAtPriceUsdCents: Long,
+    val priceCdf: Long,
+    val stock: Long,
+    val imageUrl: String,
+    val galleryImageUrls: List<String>,
+    val storagePath: String,
+    val featured: Boolean,
+    val newArrival: Boolean,
+    val popular: Boolean,
+    val onSale: Boolean,
+    val active: Boolean,
+    val pickedPhotoUri: Uri?
+)
+
+private fun parseUsdInputToCents(raw: String): Long {
+    val normalized = raw.trim().replace(',', '.')
+    val dollars = normalized.toDoubleOrNull() ?: return 0L
+    if (dollars <= 0.0) return 0L
+    return (dollars * 100.0).roundToLong()
+}
+
 @Composable
 private fun CategoryEditorDialog(
     initial: Category?,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, String, Long, Boolean) -> Unit
+    onSave: (String, String, Long, Boolean, String, String, String) -> Unit
 ) {
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var tagline by remember { mutableStateOf(initial?.tagline.orEmpty()) }
+    var slug by remember { mutableStateOf(initial?.slug.orEmpty()) }
     var description by remember { mutableStateOf(initial?.description.orEmpty()) }
+    var imageUrl by remember { mutableStateOf(initial?.imageUrl.orEmpty()) }
     var sortOrderText by remember { mutableStateOf((initial?.sortOrder ?: 1L).toString()) }
     var active by remember { mutableStateOf(initial?.active ?: true) }
     BackHandler { onDismiss() }
@@ -499,7 +675,10 @@ private fun CategoryEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "Nouvelle catégorie" else "Modifier catégorie") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -508,9 +687,33 @@ private fun CategoryEditorDialog(
                     modifier = Modifier.fillMaxWidth().testTag("category_name_input")
                 )
                 OutlinedTextField(
+                    value = tagline,
+                    onValueChange = { tagline = it },
+                    label = { Text("Accroche courte (carte visuelle)") },
+                    placeholder = { Text("Ex. Smartphones, PC, TV & audio") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = slug,
+                    onValueChange = { slug = it },
+                    label = { Text("Identifiant URL / slug (optionnel)") },
+                    placeholder = { Text("Ex. hightech") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
                     label = { Text("Description") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = imageUrl,
+                    onValueChange = { imageUrl = it },
+                    label = { Text("URL image couverture (optionnel)") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -534,7 +737,15 @@ private fun CategoryEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(name, description, sortOrderText.toLongOrNull() ?: 1L, active)
+                    onSave(
+                        name,
+                        description,
+                        sortOrderText.toLongOrNull() ?: 1L,
+                        active,
+                        slug,
+                        tagline,
+                        imageUrl
+                    )
                 },
                 enabled = !isBusy && name.isNotBlank()
             ) {
@@ -551,18 +762,47 @@ private fun ProductEditorDialog(
     categories: List<Category>,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, String, Category, Long, Long, String, String, Boolean, Boolean, Uri?) -> Unit
+    onSave: (AdminProductDraft) -> Unit
 ) {
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var shortDescription by remember { mutableStateOf(initial?.shortDescription.orEmpty()) }
     var description by remember { mutableStateOf(initial?.description.orEmpty()) }
     var selectedCategory by remember {
         mutableStateOf(categories.firstOrNull { it.id == initial?.categoryId } ?: categories.firstOrNull())
     }
-    var priceText by remember { mutableStateOf(initial?.priceCdf?.toString().orEmpty()) }
+    var priceUsdText by remember {
+        mutableStateOf(
+            if (initial != null && initial.effectivePriceUsdCents > 0L) {
+                String.format(Locale.US, "%.2f", initial.effectivePriceUsdCents / 100.0)
+            } else {
+                ""
+            }
+        )
+    }
+    var compareAtUsdText by remember {
+        mutableStateOf(
+            if (initial != null && initial.compareAtPriceUsdCents > 0L) {
+                String.format(Locale.US, "%.2f", initial.compareAtPriceUsdCents / 100.0)
+            } else {
+                ""
+            }
+        )
+    }
     var stockText by remember { mutableStateOf((initial?.stock ?: 10L).toString()) }
     var imageUrl by remember { mutableStateOf(initial?.imageUrl.orEmpty()) }
+    var galleryUrlsText by remember {
+        mutableStateOf(
+            initial?.galleryImageUrls
+                ?.filter { it.isNotBlank() && it != initial.imageUrl }
+                ?.joinToString("\n")
+                .orEmpty()
+        )
+    }
     var pickedPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var featured by remember { mutableStateOf(initial?.featured ?: false) }
+    var newArrival by remember { mutableStateOf(initial?.newArrival ?: false) }
+    var popular by remember { mutableStateOf(initial?.popular ?: false) }
+    var onSale by remember { mutableStateOf(initial?.onSale ?: false) }
     var active by remember { mutableStateOf(initial?.active ?: true) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -573,11 +813,15 @@ private fun ProductEditorDialog(
         }
     }
 
+    val parsedPriceUsdCents = parseUsdInputToCents(priceUsdText)
+    val parsedCompareAtUsdCents = parseUsdInputToCents(compareAtUsdText)
+    val parsedPriceCdf = usdCentsToCdf(parsedPriceUsdCents)
+
     BackHandler { onDismiss() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Nouveau produit (CDF)" else "Modifier produit") },
+        title = { Text(if (initial == null) "Nouveau produit (USD)" else "Modifier produit") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -603,12 +847,25 @@ private fun ProductEditorDialog(
                     }
                 }
                 OutlinedTextField(
-                    value = priceText,
-                    onValueChange = { priceText = it },
-                    label = { Text("Prix en CDF *") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    value = priceUsdText,
+                    onValueChange = { priceUsdText = it },
+                    label = { Text("Prix en USD ($) *") },
+                    placeholder = { Text("Ex. 24.99") },
+                    supportingText = if (parsedPriceCdf > 0L) {
+                        { Text("Équivalent CDF : ${formatCdf(parsedPriceCdf)}") }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("product_price_input")
+                )
+                OutlinedTextField(
+                    value = compareAtUsdText,
+                    onValueChange = { compareAtUsdText = it },
+                    label = { Text("Ancien prix USD (barré si Promotion)") },
+                    placeholder = { Text("Ex. 34.99") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = stockText,
@@ -619,17 +876,32 @@ private fun ProductEditorDialog(
                     modifier = Modifier.fillMaxWidth().testTag("product_stock_input")
                 )
                 OutlinedTextField(
+                    value = shortDescription,
+                    onValueChange = { shortDescription = it },
+                    label = { Text("Description courte (carte produit)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("Description") },
+                    label = { Text("Description détaillée") },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = imageUrl,
                     onValueChange = { imageUrl = it },
-                    label = { Text("URL image (optionnel si photo importée)") },
+                    label = { Text("URL image principale") },
                     singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = galleryUrlsText,
+                    onValueChange = { galleryUrlsText = it },
+                    label = { Text("Galerie d'images (1 URL par ligne)") },
+                    minLines = 2,
+                    maxLines = 4,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedButton(
@@ -663,12 +935,38 @@ private fun ProductEditorDialog(
                         )
                     }
                 }
+                HorizontalDivider()
+                Text("Badges & Visibilité", style = MaterialTheme.typography.labelLarge)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Mettre en avant")
+                    Text("Badge « Nouveau »")
+                    Switch(checked = newArrival, onCheckedChange = { newArrival = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Badge « Populaire »")
+                    Switch(checked = popular, onCheckedChange = { popular = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Badge « Promotion »")
+                    Switch(checked = onSale, onCheckedChange = { onSale = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Sélection Prime (En vedette)")
                     Switch(checked = featured, onCheckedChange = { featured = it })
                 }
                 Row(
@@ -682,25 +980,38 @@ private fun ProductEditorDialog(
             }
         },
         confirmButton = {
-            val price = priceText.toLongOrNull() ?: 0L
             val stock = stockText.toLongOrNull() ?: -1L
             Button(
                 onClick = {
                     val cat = selectedCategory ?: return@Button
+                    val extraGallery = galleryUrlsText
+                        .lineSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .toList()
                     onSave(
-                        name,
-                        description,
-                        cat,
-                        price,
-                        stock,
-                        imageUrl,
-                        initial?.storagePath.orEmpty(),
-                        featured,
-                        active,
-                        pickedPhotoUri
+                        AdminProductDraft(
+                            name = name,
+                            shortDescription = shortDescription,
+                            description = description,
+                            category = cat,
+                            priceUsdCents = parsedPriceUsdCents,
+                            compareAtPriceUsdCents = parsedCompareAtUsdCents,
+                            priceCdf = parsedPriceCdf,
+                            stock = stock,
+                            imageUrl = imageUrl,
+                            galleryImageUrls = extraGallery,
+                            storagePath = initial?.storagePath.orEmpty(),
+                            featured = featured,
+                            newArrival = newArrival,
+                            popular = popular,
+                            onSale = onSale,
+                            active = active,
+                            pickedPhotoUri = pickedPhotoUri
+                        )
                     )
                 },
-                enabled = !isBusy && name.isNotBlank() && selectedCategory != null && price > 0L && stock >= 0L
+                enabled = !isBusy && name.isNotBlank() && selectedCategory != null && parsedPriceUsdCents > 0L && stock >= 0L
             ) {
                 Text("Enregistrer")
             }

@@ -118,12 +118,28 @@ data class UserProfile(
     val parsedRole: UserRole get() = UserRole.fromRaw(role)
 }
 
+const val USD_TO_CDF_RATE = 2850L
+
+fun usdCentsToCdf(usdCents: Long): Long {
+    if (usdCents <= 0L) return 0L
+    return ((usdCents * USD_TO_CDF_RATE) + 50L) / 100L
+}
+
+fun cdfToUsdCents(cdf: Long): Long {
+    if (cdf <= 0L) return 0L
+    return ((cdf * 100L) + (USD_TO_CDF_RATE / 2L)) / USD_TO_CDF_RATE
+}
+
 @Keep
 @IgnoreExtraProperties
 data class Category(
     @DocumentId val id: String = "",
     val name: String = "",
     val description: String = "",
+    val slug: String = "",
+    val tagline: String = "",
+    val iconKey: String = "",
+    val imageUrl: String = "",
     val sortOrder: Long = 0L,
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -135,18 +151,39 @@ data class Category(
 data class Product(
     @DocumentId val id: String = "",
     val name: String = "",
+    val shortDescription: String = "",
     val description: String = "",
     val categoryId: String = "",
     val categoryName: String = "",
     val priceCdf: Long = 0L,
+    val priceUsdCents: Long = 0L,
+    val compareAtPriceUsdCents: Long = 0L,
     val stock: Long = 0L,
     val imageUrl: String = "",
+    val galleryImageUrls: List<String> = emptyList(),
     val storagePath: String = "",
     val featured: Boolean = false,
+    val newArrival: Boolean = false,
+    val popular: Boolean = false,
+    val onSale: Boolean = false,
+    val popularityScore: Long = 0L,
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val effectivePriceUsdCents: Long
+        get() = if (priceUsdCents > 0L) priceUsdCents else cdfToUsdCents(priceCdf)
+
+    val effectiveShortDescription: String
+        get() = shortDescription.ifBlank { description }
+
+    val discountPercent: Int
+        get() {
+            val current = effectivePriceUsdCents
+            if (!onSale || compareAtPriceUsdCents <= current || compareAtPriceUsdCents <= 0L) return 0
+            return (((compareAtPriceUsdCents - current) * 100L) / compareAtPriceUsdCents).toInt().coerceIn(1, 95)
+        }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -168,11 +205,16 @@ data class CartItem(
     val productId: String = "",
     val productName: String = "",
     val unitPriceCdf: Long = 0L,
+    val unitPriceUsdCents: Long = 0L,
     val quantity: Long = 1L,
     val imageUrl: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val effectiveUnitPriceUsdCents: Long
+        get() = if (unitPriceUsdCents > 0L) unitPriceUsdCents else cdfToUsdCents(unitPriceCdf)
+
     val lineTotalCdf: Long get() = unitPriceCdf * quantity
+    val lineTotalUsdCents: Long get() = effectiveUnitPriceUsdCents * quantity
 }
 
 @Keep

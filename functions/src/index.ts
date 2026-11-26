@@ -6,6 +6,11 @@ import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
 import * as logger from "firebase-functions/logger";
 import * as crypto from "crypto";
+import {
+  DEFAULT_CATALOG_PRODUCTS,
+  DEFAULT_SEVEN_CATEGORIES,
+  usdCentsToCdf,
+} from "./catalogSeed";
 
 initializeApp();
 
@@ -1082,3 +1087,84 @@ export const verifyAdminRole = onCall(async (request) => {
 
   return callerStatus;
 });
+
+/**
+ * Initialise automatiquement les 7 catégories principales Go Prime et leurs produits
+ * si la collection `categories` est encore vide lors de la première connexion client.
+ */
+export const ensureDefaultCatalog = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Authentification requise.");
+  }
+
+  const existingCategories = await db.collection("categories").limit(1).get();
+  if (!existingCategories.empty) {
+    return { seeded: false, addedCategories: 0, addedProducts: 0 };
+  }
+
+  const batch = db.batch();
+  let addedCategories = 0;
+  let addedProducts = 0;
+
+  for (const cat of DEFAULT_SEVEN_CATEGORIES) {
+    const catRef = db.collection("categories").doc(cat.id);
+    batch.set(
+      catRef,
+      {
+        name: cat.name,
+        description: cat.description,
+        slug: cat.slug,
+        tagline: cat.tagline,
+        iconKey: cat.iconKey,
+        imageUrl: "",
+        sortOrder: cat.sortOrder,
+        active: true,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    addedCategories++;
+  }
+
+  for (const prod of DEFAULT_CATALOG_PRODUCTS) {
+    const prodRef = db.collection("products").doc(prod.id);
+    batch.set(
+      prodRef,
+      {
+        name: prod.name,
+        shortDescription: prod.shortDescription,
+        description: prod.description,
+        categoryId: prod.categoryId,
+        categoryName: prod.categoryName,
+        priceUsdCents: prod.priceUsdCents,
+        compareAtPriceUsdCents: prod.compareAtPriceUsdCents || 0,
+        priceCdf: usdCentsToCdf(prod.priceUsdCents),
+        stock: prod.stock,
+        imageUrl: "",
+        galleryImageUrls: [],
+        storagePath: "",
+        featured: Boolean(prod.featured),
+        newArrival: Boolean(prod.newArrival),
+        popular: Boolean(prod.popular),
+        onSale: Boolean(prod.onSale),
+        popularityScore: prod.popularityScore,
+        active: true,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    addedProducts++;
+  }
+
+  await batch.commit();
+  logger.info("Initialisation automatique des 7 catalogues Go Prime", {
+    addedCategories,
+    addedProducts,
+    triggeredBy: request.auth.uid,
+  });
+
+  return { seeded: true, addedCategories, addedProducts };
+});
+
